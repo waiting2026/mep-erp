@@ -323,7 +323,9 @@ function commitArrival(projectId,orders,receipts,count){
     receipts:[...db.receipts,...receipts],audit:[event,...db.audit].slice(0,2000)});
 }
 function migrate(){const e=emptyDb();for(const k in e)if(db[k]===undefined)db[k]=e[k];for(const k in e.settings)if(db.settings[k]===undefined)db.settings[k]=e.settings[k];
-  {const I=db.settings.ins;if(I&&I.occSet!==3){I.occ=0;I.wage=0;I.occSet=3;}}
+  {const I=db.settings.ins;if(I&&I.occSet!==3){I.occ=0;I.wage=0;I.occSet=3;}
+   if(I&&I.labor2026===undefined){I.labor2026=I.labor===undefined?11.5:I.labor;if(I.labor2026===11.5)I.labor=12;}}
+  if(!db.settings.pwSet){db.settings.pwSet=1;if(db.settings.codePrefix==='DM')db.settings.codePrefix='PW';}
   if(!db.settings.lcSet){db.settings.lcSet=1;db.laborContracts.forEach(lc=>{if(!lc.kind)lc.kind='勞務';});
     const L1=db.laborContracts.find(x=>x.id==='lc1');
     if(L1&&!L1.items){L1.items=[{id:'li11',name:'電力配管、配線',spec:'含線槽',unit:'公尺',qty:5000,price:200}];L1.billPlan=[{id:'ls11',name:'第1期估驗',pct:30,note:'依完成數量'},{id:'ls12',name:'第2期估驗',pct:30,note:'依完成數量'},{id:'ls13',name:'第3期估驗',pct:30,note:'依完成數量'},{id:'ls14',name:'完工驗收',pct:10,note:'驗收合格後'}];
@@ -942,11 +944,15 @@ function matrixView(title,modes,modeKey,ms,rows){
   ${rows.map(r=>`<tr class="${r.sub?'sum':''}"><td>${esc(r.label)}</td>${r.vals.map(v=>`<td class="r">${v?fmt(v):'<span class="muted">—</span>'}</td>`).join('')}<td class="r"><b>${fmt(T(r.vals))}</b></td></tr>`).join('')||`<tr><td colspan="${ms.length+2}" class="empty">沒有資料</td></tr>`}
   <tr class="sum"><td>合計</td>${tot.map(v=>`<td class="r">${fmt(v)}</td>`).join('')}<td class="r">${fmt(T(tot))}</td></tr></tbody></table></div></div>`;
 }
-/* ====================== 人事薪資引擎（2026 勞健保級距） ====================== */
-const BR={
+/* ====================== 人事薪資引擎（勞健保級距：2027 起用 BR，2026 以前用 BR26） ====================== */
+const BR26={
   labor:[29500,30300,31800,33300,34800,36300,38200,40100,42000,43900,45800],
   health:[29500,30300,31800,33300,34800,36300,38200,40100,42000,43900,45800,48200,50600,53000,55400,57800,60800,63800,66800,69800,72800,76500,80200,83900,87600,92100,96600,101100,105600,110100,115500,120900,126300,131700,137100,142500,147900,150000,156400,162800,169200,175600,182000,189500,197000,204500,212000,219500,228200,236900,245600,254300,263000,273000,283000,293000,303000,313000],
   pension:[1500,3000,4500,6000,7500,8700,9900,11100,12540,13500,15840,16500,17280,17880,19047,20008,21009,22000,23100,24000,25250,26400,27600,28590,29500,30300,31800,33300,34800,36300,38200,40100,42000,43900,45800,48200,50600,53000,55400,57800,60800,63800,66800,69800,72800,76500,80200,83900,87600,92100,96600,101100,105600,110100,115500,120900,126300,131700,137100,142500,147900,150000]};
+/* 2027（116 年）：勞保、健保第 1 級改 30,900 並刪除 30,300；勞退第 26 級 30,300 改 30,900 */
+const BR={labor:[30900,...BR26.labor.slice(2)],health:[30900,...BR26.health.slice(2)],pension:BR26.pension.map(x=>x===30300?30900:x)};
+const Y27='2027-01',brOf=m=>m<Y27?BR26:BR;
+const insOf=m=>{const I=db.settings.ins;return m<Y27&&I.labor2026!==undefined?{...I,labor:I.labor2026}:I;};
 const bracket=(t,v)=>{v=n(v);for(const x of t)if(v<=x)return x;return t[t.length-1];};
 const lvl=(t,v)=>t.indexOf(n(v))+1;
 const ALW=[['meal','伙食津貼'],['attend','全勤獎金'],['transport','交通津貼'],['duty','職務加給'],['site','工地津貼'],['other','其他津貼']];
@@ -968,7 +974,7 @@ function employedDays(e,m){const dim=daysInMonth(m),s=m+'-01',en=m+'-'+String(di
 const activeEmps=m=>db.employees.filter(e=>e.status!=='封存'&&employedDays(e,m)>0);
 function calcPay(e,m,adjs){
   const s=salAt(e,m);if(!s||e.status==='封存')return null;
-  const R=db.settings.ins,dim=daysInMonth(m),days=employedDays(e,m);if(!days)return null;
+  const R=insOf(m),B=brOf(m),dim=daysInMonth(m),days=employedDays(e,m);if(!days)return null;
   const full=days>=dim,ratio=full?1:days/30,monthly=s.payType==='月薪';
   const my=adjs||db.payAdj.filter(a=>a.month===m&&a.empId===e.id);
   const earn=[],ded=[],emp=[];
@@ -989,9 +995,9 @@ function calcPay(e,m,adjs){
   });
   const gross=sum(earn,x=>x.amt);
   const regular=monthly?fixed:gross;
-  const lIns=s.noLabor?0:(n(s.laborIns)||bracket(BR.labor,regular));
-  const hIns=s.noHealth?0:(n(s.healthIns)||bracket(BR.health,regular));
-  const pW=n(s.pensionWage)||bracket(BR.pension,monthly?n(s.base):gross);
+  const lIns=s.noLabor?0:(n(s.laborIns)||bracket(B.labor,regular));
+  const hIns=s.noHealth?0:(n(s.healthIns)||bracket(B.health,regular));
+  const pW=n(s.pensionWage)||bracket(B.pension,monthly?n(s.base):gross);
   const ir=full?1:days/30,leftMid=e.leaveDate&&ym(e.leaveDate)===m&&days<dim;
   if(lIns){const a=Math.round(lIns*R.labor/100*0.2*ir),b=s.noEmpIns?0:Math.round(lIns*R.emp/100*0.2*ir);ded.push({name:'勞保自付',amt:a+b,note:`投保薪資 ${fmt(lIns)} × ${R.labor}% × 自付 20% ＝ ${fmt(a)}`+(b?` ＋ 就保 × ${R.emp}% × 自付 20% ＝ ${fmt(b)}`:'')+(ir<1?`（依在職 ${days} 日）`:'')});}
   const dep=Math.min(3,n(s.dependents));
@@ -1736,9 +1742,9 @@ function insView(){
   const t=UI.insT||'labor';
   const M={labor:['勞保',BR.labor,'勞動部公告之勞工保險投保薪資分級表'],health:['健保',BR.health,'衛生福利部公告之全民健康保險投保金額分級表'],pension:['勞退',BR.pension,'勞動部公告之勞工退休金月提繳工資分級表']};
   const [,arr,src]=M[t];
-  return `<div class="card"><h2>勞健保級距 <span class="badge b-info">2026 年度適用</span></h2><p class="muted" style="margin:4px 0 12px">依主管機關公告的法定級距表，僅供查詢參考，不能自行修改。</p>
+  return `<div class="card"><h2>勞健保級距 <span class="badge b-info">2027 年度適用（2027-01 起）</span></h2><p class="muted" style="margin:4px 0 12px">依主管機關公告的法定級距表，僅供查詢參考，不能自行修改。</p>
   <span class="seg">${Object.entries(M).map(([k,v])=>`<a class="${t===k?'on':''}" onclick="A.setUI('insT','${k}')">${v[0]}</a>`).join('')}</span>
-  <p class="hint" style="margin:12px 0 8px">2026 年度・共 ${arr.length} 個級距・資料來源：${src}</p>
+  <p class="hint" style="margin:12px 0 8px">2027 年度・共 ${arr.length} 個級距・資料來源：${src}</p>
   <div class="tw"><table><thead><tr><th>級距</th><th>薪資範圍</th><th class="r">投保金額</th></tr></thead><tbody>${arr.map((v,i)=>`<tr><td>第 ${i+1} 級</td><td>${fmt(i?arr[i-1]+1:0)} ～ ${i===arr.length-1?'以上':fmt(v)}</td><td class="r"><b>${fmt(v)}</b></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 function annualView(){
@@ -1820,7 +1826,7 @@ function impCheck(k,rows){
       const nums=[5,6,7,8,9,10,11,12,13,14,15,17].map(j=>[j,impNum(g(j))]);nums.forEach(([j,v])=>{if(Number.isNaN(v))err.push(`「${IMP.sal.cols[j]}」不是數字`);});
       const v=j=>{const x=impNum(g(j));return x&&!isNaN(x)?x:0;};
       const tm=g(16)||'不代扣';if(!['不代扣','比例','固定'].includes(tm))err.push('所得稅代扣只能填 不代扣／比例／固定');
-      if(pt==='月薪'&&base&&base<29500)warn.push('月薪低於 2026 年基本工資 29,500');
+      {const y27=ef&&ef>='2027-01-01',mw=y27?30900:29500;if(pt==='月薪'&&base&&base<mw)warn.push(`月薪低於 ${y27?2027:2026} 年最低工資 ${fmt(mw)}`);}
       if(e&&ef&&e.hireDate&&ef<e.hireDate)warn.push('生效日早於到職日');
       const alw={};ALW.forEach(([kk],i)=>{if(v(5+i))alw[kk]=v(5+i);});
       data={effective:ef,payType:pt,base:base||0,alw,laborIns:v(11)||'',healthIns:v(12)||'',pensionWage:v(13)||'',dependents:v(14),volRate:v(15),taxMode:tm,taxValue:v(17)};
@@ -1907,13 +1913,13 @@ VIEWS.emp=(id,tab)=>{
     <div class="card"><h2>特休假（歷年制）</h2><div class="grid kpis" style="margin:0"><div class="kpi"><div class="l">年資</div><div class="v">${seniority(e)}</div></div><div class="kpi"><div class="l">${y} 年度應給特休</div><div class="v">${d} 天</div></div><div class="kpi"><div class="l">已休</div><div class="v">${u} 天</div></div><div class="kpi"><div class="l">剩餘</div><div class="v">${(d-u).toFixed(1)} 天</div></div></div><p class="hint">依到職日按勞基法第 38 條、歷年制（曆年比例）自動計算。已休天數到「人事成本 → 特休」登錄。</p></div>`;}
   if(tab==='sal'){const s=curSal(e),r=calcPay(e,curYm());const hist=(e.sal||[]).slice().reverse();
     const fixed=s?n(s.base)+sum(ALW,([k])=>(s.alw||{})[k]):0;
-    const autoL=s&&s.payType==='月薪'?bracket(BR.labor,fixed):0,autoH=s&&s.payType==='月薪'?bracket(BR.health,fixed):0,autoP=s&&s.payType==='月薪'?bracket(BR.pension,s.base):0;
+    const B=brOf(curYm()),autoL=s&&s.payType==='月薪'?bracket(B.labor,fixed):0,autoH=s&&s.payType==='月薪'?bracket(B.health,fixed):0,autoP=s&&s.payType==='月薪'?bracket(B.pension,s.base):0;
     const insTxt=(man,auto,t,basis)=>man?`手動指定 ${fmt(man)}（第 ${lvl(t,man)||'—'} 級）`:auto?`自動（依 ${fmt(basis)} → 第 ${lvl(t,auto)} 級 / ${fmt(auto)}）`:'自動（依當月實際薪資）';
     body=`<div class="card"><h2>薪資與勞健保 <span class="sp"></span>${ed?`<button class="sm pri" onclick="A.salForm('${id}')">＋ 新增調薪</button>`:''}</h2>
     ${s?`<div style="border:1px solid var(--line);border-radius:8px;padding:12px 14px"><div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><span class="badge b-ok">生效中</span><span class="muted">生效日 ${s.effective}</span><span class="sp" style="flex:1"></span>${ed?`<button class="sm" onclick="A.salForm('${id}','${s.id}')">編輯</button>`:''}</div>
     <table><tbody><tr><td style="width:160px">薪資類型</td><td>${esc(s.payType)}</td></tr><tr><td>底薪</td><td><b>${fmt(s.base)}</b>${s.payType==='時薪'?' / 小時':s.payType==='日薪'?' / 天':''}</td></tr><tr><td>津貼</td><td>${ALW.filter(([k])=>n((s.alw||{})[k])).map(([k,l])=>l.replace('津貼','').replace('獎金','')+' '+fmt(s.alw[k])).join(' / ')||'無'}</td></tr>
     <tr><td>自願提撥率</td><td>${n(s.volRate)}%</td></tr><tr><td>健保眷口數</td><td>${n(s.dependents)} 人</td></tr><tr><td>所得稅代扣</td><td>${s.taxMode==='比例'?'按 '+s.taxValue+'%':s.taxMode==='固定'?'每月 '+fmt(s.taxValue):'不代扣'}</td></tr>
-    <tr><td>勞保級距</td><td>${s.noLabor?'不在本公司投保':insTxt(n(s.laborIns),autoL,BR.labor,fixed)}${s.noEmpIns?'（不加就保）':''}</td></tr><tr><td>健保級距</td><td>${s.noHealth?'不在本公司投保':insTxt(n(s.healthIns),autoH,BR.health,fixed)}</td></tr><tr><td>勞退提繳工資</td><td>${insTxt(n(s.pensionWage),autoP,BR.pension,s.base)}</td></tr></tbody></table></div>`:'<div class="empty">尚未設定薪資，請按「新增調薪」</div>'}
+    <tr><td>勞保級距</td><td>${s.noLabor?'不在本公司投保':insTxt(n(s.laborIns),autoL,B.labor,fixed)}${s.noEmpIns?'（不加就保）':''}</td></tr><tr><td>健保級距</td><td>${s.noHealth?'不在本公司投保':insTxt(n(s.healthIns),autoH,B.health,fixed)}</td></tr><tr><td>勞退提繳工資</td><td>${insTxt(n(s.pensionWage),autoP,B.pension,s.base)}</td></tr></tbody></table></div>`:'<div class="empty">尚未設定薪資，請按「新增調薪」</div>'}
     ${hist.length>1?`<h4 style="margin:14px 0 6px">調薪紀錄</h4><table><thead><tr><th>生效日</th><th>類型</th><th class="r">底薪</th><th class="r">固定津貼</th><th>原因</th><th></th></tr></thead><tbody>${hist.map(v=>`<tr><td>${v.effective}${v===s?' <span class="badge b-ok">生效中</span>':v.effective>today()?' <span class="badge b-warn">未生效</span>':''}</td><td>${esc(v.payType)}</td><td class="r">${fmt(v.base)}</td><td class="r">${fmt(sum(ALW,([k])=>(v.alw||{})[k]))}</td><td>${esc(v.note||'')}</td><td>${ed?`<button class="sm" onclick="A.salForm('${id}','${v.id}')">編輯</button> <button class="sm danger" onclick="A.salDel('${id}','${v.id}')">刪除</button>`:''}</td></tr>`).join('')}</tbody></table>`:''}</div>
     <div class="card"><h2>薪資匯款帳戶</h2><div class="form">${inp('bank','銀行（含分行代碼）')}${inp('account','帳戶號碼')}</div>${saveBtn}</div>
     <div class="card"><h2>${curYm()} 試算 <small>依本月薪資設定與調整項目</small></h2>${r?payDetail(r):'<div class="empty">本月不在職或時薪／日薪尚未輸入工時</div>'}</div>`;}
@@ -1949,11 +1955,11 @@ function render(){
 window.addEventListener('hashchange',render);
 
 /* ====================== 示範資料 ====================== */
-function emptyDb(){return {settings:{company:'示範機電工程',codePrefix:'DM',approvalThreshold:300000,retention:5,theme:'#1f3a5f',logo:'',depts:'管理部,工程部,工務部,採購部,財務部',ins:{labor:11.5,emp:1,occ:0,occSet:3,wage:0,health:5.17,avgDep:0.56,pension:6}},payBatches:[],payAdj:[],role:'老闆',filter:'all',projects:[],bidItems:[],revisions:[],vendors:[],pos:[],receipts:[],laborContracts:[],laborClaims:[],employees:[],payroll:[],ownerClaims:[],payments:[],expenses:[],stock:[],progress:[],audit:[]};}
+function emptyDb(){return {settings:{company:'示範機電工程',codePrefix:'PW',approvalThreshold:300000,retention:5,theme:'#1f3a5f',logo:'',depts:'管理部,工程部,工務部,採購部,財務部',ins:{labor:12,labor2026:11.5,emp:1,occ:0,occSet:3,wage:0,health:5.17,avgDep:0.56,pension:6}},payBatches:[],payAdj:[],role:'老闆',filter:'all',projects:[],bidItems:[],revisions:[],vendors:[],pos:[],receipts:[],laborContracts:[],laborClaims:[],employees:[],payroll:[],ownerClaims:[],payments:[],expenses:[],stock:[],progress:[],audit:[]};}
 function seed(){
   const d=emptyDb();const save0=db;db=d;
-  const p1={id:'p1',code:'DM-2026-001',name:'信義集合住宅機電工程',client:'大興營造',contract:10000000,start:'2026-06-01',end:'2027-05-31',status:'施工中',budgetStatus:'已核准',budgetApprovedAt:'2026-06-05',perBudget:1000000,othBudget:500000,manager:'王志明'};
-  const p2={id:'p2',code:'DM-2026-002',name:'科技廠房空調及消防工程',client:'宏達營造',contract:6500000,start:'2026-08-01',end:'2027-03-31',status:'施工中',budgetStatus:'已核准',budgetApprovedAt:'2026-08-03',perBudget:600000,othBudget:300000,manager:'李俊傑'};
+  const p1={id:'p1',code:'PW-2026-001',name:'信義集合住宅機電工程',client:'大興營造',contract:10000000,start:'2026-06-01',end:'2027-05-31',status:'施工中',budgetStatus:'已核准',budgetApprovedAt:'2026-06-05',perBudget:1000000,othBudget:500000,manager:'王志明'};
+  const p2={id:'p2',code:'PW-2026-002',name:'科技廠房空調及消防工程',client:'宏達營造',contract:6500000,start:'2026-08-01',end:'2027-03-31',status:'施工中',budgetStatus:'已核准',budgetApprovedAt:'2026-08-03',perBudget:600000,othBudget:300000,manager:'李俊傑'};
   p1.plan={'2026-07':500000,'2026-08':1000000,'2026-09':800000,'2026-10':1000000,'2026-11':1200000,'2026-12':1200000,'2027-01':1100000,'2027-02':1000000,'2027-03':900000,'2027-04':800000,'2027-05':500000};
   p2.plan={'2026-08':200000,'2026-09':500000,'2026-10':700000,'2026-11':800000,'2026-12':900000,'2027-01':1300000,'2027-02':1200000,'2027-03':900000};
   d.projects=[p1,p2];
